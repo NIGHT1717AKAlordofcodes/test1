@@ -41,6 +41,7 @@ extern "C"
 #include "winsani_out.h"
 #endif
 #include "Exports.h"
+#include "segregation_goldsrc.h"
 #
 #include "tri.h"
 #include "vgui_TeamFortressViewport.h"
@@ -196,6 +197,7 @@ void CL_DLLEXPORT HUD_Init( void )
 //	RecClHudInit();
 	InitInput();
 	gHUD.Init();
+	SegregationGoldsrc::init();
 	Scheme_Init();
 }
 
@@ -214,6 +216,7 @@ int CL_DLLEXPORT HUD_Redraw( float time, int intermission )
 //	RecClHudRedraw(time, intermission);
 
 	gHUD.Redraw( time, intermission );
+	SegregationGoldsrc::redraw(intermission);
 
 	return 1;
 }

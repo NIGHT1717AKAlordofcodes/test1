@@ -1,0 +1,25 @@
+# YAML / Half-Life client DLL / GitHub Actions on Windows / GoldSrc Half-Life SDK
+name: GoldSrc client build
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - uses: microsoft/setup-msbuild@v2
+      - name: Build Half-Life SDK client
+        shell: pwsh
+        run: msbuild projects/vs2019/hl_cdll.vcxproj /m /p:Configuration=Release /p:Platform=Win32 /p:PlatformToolset=v143 /p:PostBuildEventUseInBuild=false
+      - name: Upload client DLL
+        uses: actions/upload-artifact@v4
+        with:
+          name: segregation-goldsrc-client-win32
+          path: projects/vs2019/Release/hl_cdll/client.dll
+          if-no-files-found: error
