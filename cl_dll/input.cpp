@@ -26,6 +26,8 @@ extern "C"
 
 
 extern int g_iAlive;
+void segregation_create_move(struct usercmd_s *cmd, int active, int alive);
+void segregation_reset_movement();
 
 extern int g_weaponselect;
 extern cl_enginefunc_t gEngfuncs;
@@ -764,6 +766,7 @@ void CL_DLLEXPORT CL_CreateMove ( float frametime, struct usercmd_s *cmd, int ac
 	}
 
 	Bench_SetViewAngles( 1, (float *)&cmd->viewangles, frametime, cmd );
+	segregation_create_move(cmd, active, g_iAlive);
 }
 
 /*
@@ -1029,6 +1032,7 @@ void ClearEventList( void );
 
 void CL_DLLEXPORT HUD_Shutdown( void )
 {
+	segregation_reset_movement();
 //	RecClShutdown();
 
 	ShutdownInput();

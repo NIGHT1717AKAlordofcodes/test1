@@ -47,6 +47,16 @@ extern "C"
 #include "vgui_TeamFortressViewport.h"
 #include "../public/interface.h"
 
+void segregation_create_move(struct usercmd_s *cmd, int active, int alive)
+{
+    SegregationGoldsrc::create_move(cmd, active, alive);
+}
+
+void segregation_reset_movement()
+{
+    SegregationGoldsrc::reset_movement();
+}
+
 cl_enginefunc_t gEngfuncs;
 CHud gHUD;
 TeamFortressViewport *gViewPort = NULL;
@@ -141,6 +151,7 @@ void CL_DLLEXPORT HUD_PlayerMove( struct playermove_s *ppmove, int server )
 //	RecClClientMove(ppmove, server);
 
 	PM_Move( ppmove, server );
+	SegregationGoldsrc::record_movement(ppmove, server);
 }
 
 int CL_DLLEXPORT Initialize( cl_enginefunc_t *pEnginefuncs, int iVersion )

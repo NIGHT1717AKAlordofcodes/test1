@@ -3,6 +3,13 @@
 #define SEGREGATION_GOLDSRC_H
 
 #include <stdlib.h>
+#include <math.h>
+#include "usercmd.h"
+#include "in_buttons.h"
+#include "const.h"
+#include "pm_defs.h"
+#include "pmtrace.h"
+#include "event_api.h"
 #include "cvardef.h"
 #include "cl_entity.h"
 #include "triangleapi.h"
@@ -12,6 +19,32 @@ namespace SegregationGoldsrc
     static int priorities[65] = {};
     static cvar_t *crosshair_enabled = 0;
     static cvar_t *esp_enabled = 0;
+    static cvar_t *bhop_enabled = 0;
+    static cvar_t *autostrafe_enabled = 0;
+    static cvar_t *aim_enabled = 0;
+    static cvar_t *aim_fov = 0;
+    struct MovementSnapshot
+    {
+        bool valid;
+        int onground, movetype, waterlevel, dead, spectator;
+        float time;
+    };
+    static MovementSnapshot movement = {};
+    static float previous_yaw = 0;
+    static bool has_previous_yaw = false;
+    static void reset_movement() { movement = MovementSnapshot(); has_previous_yaw = false; }
+    static void record_movement(const playermove_t *pmove, int server)
+    {
+        if (!pmove || server) return;
+        movement.onground = pmove->onground;
+        movement.movetype = pmove->movetype;
+        movement.waterlevel = pmove->waterlevel;
+        movement.dead = pmove->dead;
+        movement.spectator = pmove->spectator;
+        movement.time = gEngfuncs.GetClientTime();
+        movement.valid = true;
+    }
+
 
     static bool parse_integer(const char *text, long minimum, long maximum, int *value)
     {
@@ -52,6 +85,7 @@ namespace SegregationGoldsrc
 
     static void init()
     {
+        reset_movement();
         // Client slots are reused across sessions, so do not retain priorities.
         for (int index = 0; index <= 64; ++index) priorities[index] = 0;
         static bool registered = false;
@@ -61,8 +95,110 @@ namespace SegregationGoldsrc
             gEngfuncs.pfnAddCommand("segregation_get_priorities", get_priorities);
             crosshair_enabled = gEngfuncs.pfnRegisterVariable("segregation_crosshair", "0", 0);
             esp_enabled = gEngfuncs.pfnRegisterVariable("segregation_esp", "0", 0);
+            bhop_enabled = gEngfuncs.pfnRegisterVariable("segregation_bhop", "0", 0);
+            autostrafe_enabled = gEngfuncs.pfnRegisterVariable("segregation_autostrafe", "0", 0);
+            aim_enabled = gEngfuncs.pfnRegisterVariable("segregation_aim", "0", 0);
+            aim_fov = gEngfuncs.pfnRegisterVariable("segregation_aim_fov", "15", 0);
             registered = true;
         }
+    }
+
+    static float angle_delta(float angle)
+    {
+        if (!isfinite(angle)) return 0;
+        angle = fmodf(angle + 180.0f, 360.0f);
+        if (angle < 0) angle += 360.0f;
+        return angle - 180.0f;
+    }
+
+    static bool select_target(const usercmd_t *cmd, float *angles)
+    {
+        cl_entity_t *local = gEngfuncs.GetLocalPlayer();
+        event_api_t *events = gEngfuncs.pEventAPI;
+        if (!local || g_iUser1 || !events || !events->EV_LocalPlayerViewheight ||
+            !events->EV_SetUpPlayerPrediction || !events->EV_PushPMStates ||
+            !events->EV_PopPMStates || !events->EV_SetSolidPlayers ||
+            !events->EV_SetTraceHull || !events->EV_PlayerTrace || !events->EV_IndexFromTrace)
+            return false;
+        float fov = aim_fov ? aim_fov->value : 15.0f;
+        if (!(fov > 0.0f && fov <= 180.0f)) return false;
+        float view_height[3] = {};
+        events->EV_LocalPlayerViewheight(view_height);
+        float eyes[3] = {local->origin[0] + view_height[0], local->origin[1] + view_height[1], local->origin[2] + view_height[2]};
+        int best_priority = -128;
+        float best_fov = fov;
+        bool found = false;
+        int max_clients = gEngfuncs.GetMaxClients();
+        if (max_clients > 64) max_clients = 64;
+        events->EV_SetUpPlayerPrediction(false, true);
+        events->EV_PushPMStates();
+        events->EV_SetSolidPlayers(local->index - 1);
+        events->EV_SetTraceHull(2);
+        for (int index = 1; index <= max_clients; ++index)
+        {
+            cl_entity_t *player = gEngfuncs.GetEntityByIndex(index);
+            if (!player || !player->player || !player->model || index == local->index ||
+                priorities[index] == -1 || player->curstate.spectator ||
+                player->curstate.messagenum < local->curstate.messagenum ||
+                player->curstate.movetype == 0 || player->curstate.movetype == 6) continue;
+            hud_player_info_t info = {};
+            gEngfuncs.pfnGetPlayerInfo(index, &info);
+            if (!info.name || !info.name[0]) continue;
+            // Aim at the received origin, not an unverified bone or hitbox index.
+            float point[3] = {player->origin[0], player->origin[1], player->origin[2]};
+            const float dx = point[0] - eyes[0], dy = point[1] - eyes[1], dz = point[2] - eyes[2];
+            const float horizontal = sqrtf(dx * dx + dy * dy);
+            if (!isfinite(horizontal) || !isfinite(dz) || horizontal < 0.001f) continue;
+            const float pitch = -atan2f(dz, horizontal) * 57.2957795f;
+            const float yaw = atan2f(dy, dx) * 57.2957795f;
+            const float delta_pitch = angle_delta(pitch - cmd->viewangles[0]);
+            const float delta_yaw = angle_delta(yaw - cmd->viewangles[1]);
+            const float distance = sqrtf(delta_pitch * delta_pitch + delta_yaw * delta_yaw);
+            if (!(distance <= fov) || priorities[index] < best_priority ||
+                (priorities[index] == best_priority && distance >= best_fov)) continue;
+            pmtrace_t trace = {};
+            events->EV_PlayerTrace(eyes, point, PM_NORMAL, -1, &trace);
+            if (events->EV_IndexFromTrace(&trace) != index) continue;
+            best_priority = priorities[index];
+            best_fov = distance;
+            angles[0] = pitch; angles[1] = yaw; angles[2] = 0;
+            found = true;
+        }
+        events->EV_PopPMStates();
+        return found;
+    }
+
+    static void create_move(usercmd_t *cmd, int active, int alive)
+    {
+        if (!cmd || !active || !alive || g_iUser1) { has_previous_yaw = false; return; }
+        const float now = gEngfuncs.GetClientTime();
+        const bool current = movement.valid && now >= movement.time && now - movement.time < 0.25f &&
+            movement.movetype == MOVETYPE_WALK && movement.waterlevel < 2 && !movement.dead && !movement.spectator;
+        const float yaw_change = has_previous_yaw ? angle_delta(cmd->viewangles[1] - previous_yaw) : 0;
+        previous_yaw = cmd->viewangles[1];
+        has_previous_yaw = true;
+        const bool jumping = (cmd->buttons & IN_JUMP) != 0;
+        if (current && jumping && movement.onground == -1)
+        {
+            if (bhop_enabled && bhop_enabled->value != 0) cmd->buttons &= ~IN_JUMP;
+            if (autostrafe_enabled && autostrafe_enabled->value != 0 && fabsf(yaw_change) > 0.01f)
+            {
+                float speed = gEngfuncs.GetClientMaxspeed();
+                if (!(speed > 0.0f && speed <= 1000.0f)) speed = 320.0f;
+                cmd->sidemove = yaw_change > 0 ? -speed : speed;
+            }
+        }
+        if (!current || !aim_enabled || aim_enabled->value == 0 || !(cmd->buttons & IN_ATTACK)) return;
+        float target[3];
+        if (!select_target(cmd, target)) return;
+        const float radians = angle_delta(target[1] - cmd->viewangles[1]) * 0.01745329252f;
+        const float forward = cmd->forwardmove, side = cmd->sidemove;
+        // Preserve world-space movement when the outgoing command changes yaw.
+        cmd->forwardmove = cosf(radians) * forward - sinf(radians) * side;
+        cmd->sidemove = sinf(radians) * forward + cosf(radians) * side;
+        cmd->viewangles[0] = target[0];
+        cmd->viewangles[1] = target[1];
+        cmd->viewangles[2] = 0;
     }
 
     static bool project(float *world, const SCREENINFO &screen, int *x, int *y)
