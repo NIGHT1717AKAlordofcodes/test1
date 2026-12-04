@@ -17,6 +17,15 @@ jobs:
       - name: Build Half-Life SDK client
         shell: pwsh
         run: msbuild projects/vs2019/hl_cdll.vcxproj /m /p:Configuration=Release /p:Platform=Win32 /p:PlatformToolset=v143 /p:PostBuildEventUseInBuild=false
+      - name: Build injector
+        shell: pwsh
+        run: msbuild tools/goldsrc_injector/goldsrc_injector.vcxproj /m /p:Configuration=Release /p:Platform=Win32
+      - name: Upload injector
+        uses: actions/upload-artifact@v4
+        with:
+          name: goldsrc-injector-win32
+          path: tools/goldsrc_injector/Release/goldsrc_injector.exe
+          if-no-files-found: error
       - name: Upload client DLL
         uses: actions/upload-artifact@v4
         with:
