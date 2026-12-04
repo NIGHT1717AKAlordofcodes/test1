@@ -33,6 +33,7 @@
 
 extern globalvars_t *gpGlobals;
 extern int g_iUser1;
+void segregation_record_weapon(const struct local_state_s *from, const struct local_state_s *state, int predicted);
 
 // Pool of client side entities/entvars_t
 static entvars_t	ev[ 32 ];
@@ -1078,6 +1079,15 @@ void CL_DLLEXPORT HUD_PostRunCmd( struct local_state_s *from, struct local_state
 		g_irunninggausspred = false;
 	}
 	
+    // Keep only the most recently executed prediction, not replayed commands.
+    if (runfuncs)
+    {
+#if defined(CLIENT_WEAPONS)
+        segregation_record_weapon(from, to, cl_lw && cl_lw->value != 0);
+#else
+        segregation_record_weapon(from, to, 0);
+#endif
+    }
 	// All games can use FOV state
 	g_lastFOV = to->client.fov;
 }

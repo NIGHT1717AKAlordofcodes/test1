@@ -23,6 +23,42 @@ namespace SegregationGoldsrc
     static cvar_t *autostrafe_enabled = 0;
     static cvar_t *aim_enabled = 0;
     static cvar_t *aim_fov = 0;
+    static cvar_t *autoshoot_enabled = 0;
+    struct WeaponSnapshot
+    {
+        bool valid;
+        int id, clip, reloading, special_reload, viewmodel;
+        float time, next_attack, next_primary_attack;
+    };
+    static WeaponSnapshot weapon = {};
+    static void record_weapon(const local_state_t *from, const local_state_t *state, bool predicted)
+    {
+        weapon = WeaponSnapshot();
+        if (!from || !state || !predicted) return;
+        const int id = state->client.m_iId;
+        // Only standard HL1 clip-based hitscan weapons are eligible.
+        if (id != 2 && id != 3 && id != 4 && id != 7) return;
+        const weapon_data_t &data = state->weapondata[id];
+        if (from->client.m_iId != id || from->weapondata[id].m_iId != id) return;
+        weapon.id = id;
+        weapon.clip = data.m_iClip;
+        weapon.reloading = data.m_fInReload;
+        weapon.special_reload = data.m_fInSpecialReload;
+        weapon.viewmodel = state->client.viewmodel;
+        weapon.next_attack = state->client.m_flNextAttack;
+        weapon.next_primary_attack = data.m_flNextPrimaryAttack;
+        weapon.time = gEngfuncs.GetClientTime();
+        weapon.valid = true;
+    }
+    static bool weapon_ready(float now)
+    {
+        return weapon.valid && isfinite(now) && isfinite(weapon.time) && now >= weapon.time &&
+            now - weapon.time < 0.25f && weapon.viewmodel && weapon.clip > 0 &&
+            !weapon.reloading && !weapon.special_reload &&
+            isfinite(weapon.next_attack) && isfinite(weapon.next_primary_attack) &&
+            weapon.next_attack <= 0 && weapon.next_primary_attack <= 0;
+    }
+
     struct MovementSnapshot
     {
         bool valid;
@@ -32,7 +68,7 @@ namespace SegregationGoldsrc
     static MovementSnapshot movement = {};
     static float previous_yaw = 0;
     static bool has_previous_yaw = false;
-    static void reset_movement() { movement = MovementSnapshot(); has_previous_yaw = false; }
+    static void reset_movement() { movement = MovementSnapshot(); weapon = WeaponSnapshot(); has_previous_yaw = false; }
     static void record_movement(const playermove_t *pmove, int server)
     {
         if (!pmove || server) return;
@@ -99,6 +135,7 @@ namespace SegregationGoldsrc
             autostrafe_enabled = gEngfuncs.pfnRegisterVariable("segregation_autostrafe", "0", 0);
             aim_enabled = gEngfuncs.pfnRegisterVariable("segregation_aim", "0", 0);
             aim_fov = gEngfuncs.pfnRegisterVariable("segregation_aim_fov", "15", 0);
+            autoshoot_enabled = gEngfuncs.pfnRegisterVariable("segregation_autoshoot", "0", 0);
             registered = true;
         }
     }
@@ -170,7 +207,7 @@ namespace SegregationGoldsrc
 
     static void create_move(usercmd_t *cmd, int active, int alive)
     {
-        if (!cmd || !active || !alive || g_iUser1) { has_previous_yaw = false; return; }
+        if (!cmd || !active || !alive || g_iUser1 || gHUD.m_iIntermission) { has_previous_yaw = false; return; }
         const float now = gEngfuncs.GetClientTime();
         const bool current = movement.valid && now >= movement.time && now - movement.time < 0.25f &&
             movement.movetype == MOVETYPE_WALK && movement.waterlevel < 2 && !movement.dead && !movement.spectator;
@@ -188,9 +225,14 @@ namespace SegregationGoldsrc
                 cmd->sidemove = yaw_change > 0 ? -speed : speed;
             }
         }
-        if (!current || !aim_enabled || aim_enabled->value == 0 || !(cmd->buttons & IN_ATTACK)) return;
+        if (!current || !aim_enabled || aim_enabled->value == 0) return;
+        const bool manual_attack = (cmd->buttons & IN_ATTACK) != 0;
+        const bool auto_attack = autoshoot_enabled && autoshoot_enabled->value != 0 &&
+            !(cmd->buttons & (IN_RELOAD | IN_ATTACK2)) && !cmd->weaponselect && weapon_ready(now);
+        if (!manual_attack && !auto_attack) return;
         float target[3];
         if (!select_target(cmd, target)) return;
+        if (auto_attack) cmd->buttons |= IN_ATTACK;
         const float radians = angle_delta(target[1] - cmd->viewangles[1]) * 0.01745329252f;
         const float forward = cmd->forwardmove, side = cmd->sidemove;
         // Preserve world-space movement when the outgoing command changes yaw.

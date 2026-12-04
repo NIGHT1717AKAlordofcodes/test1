@@ -49,7 +49,18 @@ extern "C"
 
 void segregation_create_move(struct usercmd_s *cmd, int active, int alive)
 {
+#ifdef _WIN32
+    DWORD foreground_process = 0;
+    HWND foreground = GetForegroundWindow();
+    if (!foreground || !GetWindowThreadProcessId(foreground, &foreground_process) ||
+        foreground_process != GetCurrentProcessId()) active = 0;
+#endif
     SegregationGoldsrc::create_move(cmd, active, alive);
+}
+
+void segregation_record_weapon(const struct local_state_s *from, const struct local_state_s *state, int predicted)
+{
+    SegregationGoldsrc::record_weapon(from, state, predicted != 0);
 }
 
 void segregation_reset_movement()

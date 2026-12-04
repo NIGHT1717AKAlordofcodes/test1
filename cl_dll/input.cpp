@@ -26,6 +26,7 @@ extern "C"
 
 
 extern int g_iAlive;
+int CL_IsDead(void);
 void segregation_create_move(struct usercmd_s *cmd, int active, int alive);
 void segregation_reset_movement();
 
@@ -766,7 +767,7 @@ void CL_DLLEXPORT CL_CreateMove ( float frametime, struct usercmd_s *cmd, int ac
 	}
 
 	Bench_SetViewAngles( 1, (float *)&cmd->viewangles, frametime, cmd );
-	segregation_create_move(cmd, active, g_iAlive);
+	segregation_create_move(cmd, active && !GetClientVoiceMgr()->IsInSquelchMode(), g_iAlive && !CL_IsDead());
 }
 
 /*
